@@ -1,0 +1,97 @@
+package factory
+
+import (
+	"fmt"
+	"testing"
+)
+
+type User struct {
+	ID     int64
+	Name   string
+	Email  string
+	Active bool
+	Role   string
+}
+
+func newUsers() *Factory[User] {
+	f := New(func() User {
+		return User{Name: "Test User", Email: "user@example.com", Active: true, Role: "member"}
+	})
+	f.Define("admin", func(u *User) { u.Role = "admin" })
+	f.Define("inactive", func(u *User) { u.Active = false })
+	return f
+}
+
+func TestBuildDefaults(t *testing.T) {
+	u := newUsers().Build()
+	if u.Name != "Test User" || u.Role != "member" || !u.Active {
+		t.Fatalf("unexpected defaults: %+v", u)
+	}
+}
+
+func TestBuildOverrideWins(t *testing.T) {
+	u := newUsers().Build(func(u *User) { u.Name = "Ada" })
+	if u.Name != "Ada" {
+		t.Fatalf("override not applied: %+v", u)
+	}
+}
+
+func TestTraitThenOverrideOrder(t *testing.T) {
+	f := newUsers()
+	// trait sets admin, then a later override changes role again -> later wins
+	u := f.Build(f.Use("admin"), func(u *User) { u.Role = "owner" })
+	if u.Role != "owner" {
+		t.Fatalf("later builder should win, got role=%q", u.Role)
+	}
+}
+
+func TestMultipleTraits(t *testing.T) {
+	f := newUsers()
+	u := f.Build(f.Use("admin", "inactive"))
+	if u.Role != "admin" || u.Active {
+		t.Fatalf("traits not both applied: %+v", u)
+	}
+}
+
+func TestUnknownTraitPanics(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic on unknown trait")
+		}
+	}()
+	f := newUsers()
+	f.Build(f.Use("nope"))
+}
+
+func TestBuildListWithSequence(t *testing.T) {
+	f := newUsers()
+	var seq Sequence
+	users := f.BuildList(3, func(u *User) {
+		n := seq.Next()
+		u.ID = n
+		u.Email = fmt.Sprintf("user%d@example.com", n)
+	})
+	if len(users) != 3 {
+		t.Fatalf("got %d users, want 3", len(users))
+	}
+	seen := map[string]bool{}
+	for i, u := range users {
+		if u.ID != int64(i+1) {
+			t.Fatalf("user %d has ID %d, want %d", i, u.ID, i+1)
+		}
+		if seen[u.Email] {
+			t.Fatalf("duplicate email %q", u.Email)
+		}
+		seen[u.Email] = true
+	}
+}
+
+func TestSequenceReset(t *testing.T) {
+	var s Sequence
+	s.Next()
+	s.Next()
+	s.Reset()
+	if got := s.Next(); got != 1 {
+		t.Fatalf("after reset got %d, want 1", got)
+	}
+}
