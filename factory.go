@@ -10,7 +10,11 @@
 //	admins := users.BuildList(3, users.Use("admin"))
 package factory
 
-import "sync/atomic"
+import (
+	"errors"
+	"fmt"
+	"sync/atomic"
+)
 
 // Builder mutates a pointer to T in place. Overrides and traits are Builders.
 type Builder[T any] func(*T)
@@ -77,18 +81,36 @@ func (f *Factory[T]) BuildList(n int, builders ...Builder[T]) []T {
 	return out
 }
 
+// ErrUnknownTrait is returned by TryUse when a requested trait name was never
+// registered via Define. Match it with errors.Is.
+var ErrUnknownTrait = errors.New("factory: unknown trait")
+
 // Use returns a Builder that applies the named traits (registered via Define),
-// in order. It panics if a trait is unknown, surfacing typos at test time.
+// in order. It panics if a trait is unknown, surfacing typos at test time. For
+// a non-panicking variant that reports missing traits as an error, see TryUse.
 func (f *Factory[T]) Use(names ...string) Builder[T] {
-	return func(v *T) {
-		for _, n := range names {
-			b, ok := f.traits[n]
-			if !ok {
-				panic("factory: unknown trait " + n)
-			}
-			b(v)
+	b, err := f.TryUse(names...)
+	if err != nil {
+		panic(err.Error())
+	}
+	return b
+}
+
+// TryUse is the error-returning counterpart to Use. It validates that every
+// requested trait exists up front and returns a Builder applying them in order,
+// or (nil, error) wrapping ErrUnknownTrait if any name is unknown. This lets
+// callers handle missing traits gracefully instead of panicking.
+func (f *Factory[T]) TryUse(names ...string) (Builder[T], error) {
+	for _, n := range names {
+		if _, ok := f.traits[n]; !ok {
+			return nil, fmt.Errorf("%w: %q", ErrUnknownTrait, n)
 		}
 	}
+	return func(v *T) {
+		for _, n := range names {
+			f.traits[n](v)
+		}
+	}, nil
 }
 
 // Set is a convenience for a one-field override builder.

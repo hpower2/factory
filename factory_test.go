@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 )
@@ -94,6 +95,54 @@ func TestSequenceReset(t *testing.T) {
 	if got := s.Next(); got != 1 {
 		t.Fatalf("after reset got %d, want 1", got)
 	}
+}
+
+// --- Issue #4: TryUse ---
+
+func TestTryUseKnownTraits(t *testing.T) {
+	f := newUsers()
+	b, err := f.TryUse("admin", "inactive")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	u := f.Build(b)
+	if u.Role != "admin" || u.Active {
+		t.Fatalf("traits not applied: %+v", u)
+	}
+}
+
+func TestTryUseUnknownReturnsError(t *testing.T) {
+	f := newUsers()
+	b, err := f.TryUse("admin", "nope")
+	if b != nil {
+		t.Fatal("expected nil builder on error")
+	}
+	if !errors.Is(err, ErrUnknownTrait) {
+		t.Fatalf("expected ErrUnknownTrait, got %v", err)
+	}
+}
+
+func TestTryUseIsAllOrNothing(t *testing.T) {
+	// If any trait is unknown, the returned builder is nil and no partial
+	// trait application happens.
+	f := newUsers()
+	_, err := f.TryUse("admin", "missing")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	u := f.Build() // unaffected
+	if u.Role != "member" {
+		t.Fatalf("factory state mutated: %+v", u)
+	}
+}
+
+func TestUseStillPanics(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected Use to panic on unknown trait")
+		}
+	}()
+	newUsers().Use("nope")
 }
 
 // --- Issue #2: AfterBuild ---
