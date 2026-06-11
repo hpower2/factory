@@ -30,3 +30,21 @@ jobs:
         run: go vet ./...
       - name: go test -race
         run: go test -race ./...
+
+      # sqlpersist is a nested module (own go.mod) so it builds/tests
+      # independently of the dependency-free core.
+      - name: sqlpersist gofmt
+        working-directory: sqlpersist
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt-ed:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: sqlpersist go vet
+        working-directory: sqlpersist
+        run: go vet ./...
+      - name: sqlpersist go test -race
+        working-directory: sqlpersist
+        run: go test -race ./...

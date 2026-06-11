@@ -11,6 +11,7 @@
 package factory
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -136,6 +137,56 @@ func Assoc[Parent any, Child any](child *Factory[Child], set func(*Parent, Child
 		c := child.Build(builders...)
 		set(p, c)
 	}
+}
+
+// Persister persists a built value of type T, returning the (possibly mutated)
+// persisted value — e.g. with a database-assigned primary key — and any error.
+// It is a pure interface so the core stays dependency-free; concrete adapters
+// (such as a database/sql persister) live in sub-modules and only need to
+// satisfy this contract. The pointer is the just-built instance; an
+// implementation may write back generated fields onto it before returning.
+type Persister[T any] interface {
+	Persist(ctx context.Context, v *T) (T, error)
+}
+
+// PersisterFunc adapts a plain function to the Persister interface.
+type PersisterFunc[T any] func(ctx context.Context, v *T) (T, error)
+
+// Persist calls the underlying function.
+func (fn PersisterFunc[T]) Persist(ctx context.Context, v *T) (T, error) {
+	return fn(ctx, v)
+}
+
+// Create builds a T (exactly as Build does, including AfterBuild callbacks) and
+// then hands it to the given Persister, returning the persisted value. This is
+// the persistence counterpart to Build: Build gives you an in-memory object,
+// Create gives you a saved one. The core defines only the Persister contract;
+// supply a concrete persister (see the sqlpersist sub-module for a database/sql
+// implementation) to actually write rows.
+func (f *Factory[T]) Create(ctx context.Context, p Persister[T], builders ...Builder[T]) (T, error) {
+	if p == nil {
+		var zero T
+		return zero, errors.New("factory: Create called with nil Persister")
+	}
+	v := f.Build(builders...)
+	return p.Persist(ctx, &v)
+}
+
+// CreateList builds and persists n independent T values, returning the
+// persisted results. It stops and returns the first persistence error.
+func (f *Factory[T]) CreateList(ctx context.Context, p Persister[T], n int, builders ...Builder[T]) ([]T, error) {
+	if n < 0 {
+		n = 0
+	}
+	out := make([]T, 0, n)
+	for i := 0; i < n; i++ {
+		v, err := f.Create(ctx, p, builders...)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 // Sequence yields a monotonically increasing counter, safe for concurrent use.

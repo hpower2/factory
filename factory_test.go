@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -199,5 +200,76 @@ func TestAssocHasOne(t *testing.T) {
 	)
 	if a.Owner.Name != "Root" || a.Owner.Role != "admin" {
 		t.Fatalf("sub-factory not composed: %+v", a)
+	}
+}
+
+// --- Issue #3: Persister + Create in core (fake persister, no DB) ---
+
+func TestCreateWithFakePersister(t *testing.T) {
+	users := newUsers()
+	var seq Sequence
+	p := PersisterFunc[User](func(ctx context.Context, u *User) (User, error) {
+		u.ID = seq.Next() // simulate DB-assigned id
+		return *u, nil
+	})
+	got, err := users.Create(context.Background(), p, func(u *User) { u.Name = "Ada" })
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.ID != 1 || got.Name != "Ada" {
+		t.Fatalf("create did not persist/build correctly: %+v", got)
+	}
+}
+
+func TestCreateRunsAfterBuild(t *testing.T) {
+	users := newUsers()
+	users.AfterBuild(func(u *User) { u.Role = "callback" })
+	p := PersisterFunc[User](func(ctx context.Context, u *User) (User, error) { return *u, nil })
+	got, _ := users.Create(context.Background(), p)
+	if got.Role != "callback" {
+		t.Fatalf("AfterBuild should run before persist: %+v", got)
+	}
+}
+
+func TestCreateNilPersister(t *testing.T) {
+	_, err := newUsers().Create(context.Background(), nil)
+	if err == nil {
+		t.Fatal("expected error for nil persister")
+	}
+}
+
+func TestCreateListWithFakePersister(t *testing.T) {
+	users := newUsers()
+	var seq Sequence
+	p := PersisterFunc[User](func(ctx context.Context, u *User) (User, error) {
+		u.ID = seq.Next()
+		return *u, nil
+	})
+	got, err := users.CreateList(context.Background(), p, 3)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 3 || got[0].ID != 1 || got[2].ID != 3 {
+		t.Fatalf("createlist wrong: %+v", got)
+	}
+}
+
+func TestCreateListPropagatesError(t *testing.T) {
+	users := newUsers()
+	sentinel := errors.New("boom")
+	calls := 0
+	p := PersisterFunc[User](func(ctx context.Context, u *User) (User, error) {
+		calls++
+		if calls == 2 {
+			return User{}, sentinel
+		}
+		return *u, nil
+	})
+	got, err := users.CreateList(context.Background(), p, 5)
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("expected sentinel error, got %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("expected 1 successful create before error, got %d", len(got))
 	}
 }
