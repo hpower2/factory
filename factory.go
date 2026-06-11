@@ -19,6 +19,7 @@ type Builder[T any] func(*T)
 type Factory[T any] struct {
 	base   func() T
 	traits map[string]Builder[T]
+	after  []func(*T)
 }
 
 // New creates a Factory whose base blueprint returns a fully-valid T.
@@ -36,6 +37,8 @@ func (f *Factory[T]) Define(name string, b Builder[T]) *Factory[T] {
 
 // Build produces one T: the base blueprint with the given builders applied in
 // order. Later builders win, so pass traits first and ad-hoc overrides last.
+// AfterBuild callbacks (registered via AfterBuild) run last, in registration
+// order, after all builders have been applied.
 func (f *Factory[T]) Build(builders ...Builder[T]) T {
 	v := f.base()
 	for _, b := range builders {
@@ -43,7 +46,22 @@ func (f *Factory[T]) Build(builders ...Builder[T]) T {
 			b(&v)
 		}
 	}
+	for _, cb := range f.after {
+		if cb != nil {
+			cb(&v)
+		}
+	}
 	return v
+}
+
+// AfterBuild registers a callback that runs after every Build (and BuildList
+// item), once all builders have been applied and just before the value is
+// returned. Multiple callbacks run in registration order. Use it for derived
+// fields, invariants, or wiring up associations. Returns the Factory for
+// chaining.
+func (f *Factory[T]) AfterBuild(cb func(*T)) *Factory[T] {
+	f.after = append(f.after, cb)
+	return f
 }
 
 // BuildList produces n independent T values, applying builders to each. A

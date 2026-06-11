@@ -96,6 +96,43 @@ func TestSequenceReset(t *testing.T) {
 	}
 }
 
+// --- Issue #2: AfterBuild ---
+
+func TestAfterBuildRunsAfterBuilders(t *testing.T) {
+	f := newUsers()
+	// Callback derives Email from Name; it must see the post-override Name.
+	f.AfterBuild(func(u *User) {
+		u.Email = u.Name + "@derived.test"
+	})
+	u := f.Build(func(u *User) { u.Name = "Ada" })
+	if u.Email != "Ada@derived.test" {
+		t.Fatalf("AfterBuild did not run last: %+v", u)
+	}
+}
+
+func TestAfterBuildOrderedAndMultiple(t *testing.T) {
+	f := newUsers()
+	var order []string
+	f.AfterBuild(func(u *User) { order = append(order, "first") })
+	f.AfterBuild(func(u *User) { order = append(order, "second") })
+	f.Build()
+	if len(order) != 2 || order[0] != "first" || order[1] != "second" {
+		t.Fatalf("callbacks not run in registration order: %v", order)
+	}
+}
+
+func TestAfterBuildRunsForEachListItem(t *testing.T) {
+	f := newUsers()
+	var seq Sequence
+	f.AfterBuild(func(u *User) { u.ID = seq.Next() })
+	users := f.BuildList(3)
+	for i, u := range users {
+		if u.ID != int64(i+1) {
+			t.Fatalf("item %d got ID %d, want %d", i, u.ID, i+1)
+		}
+	}
+}
+
 // --- Issue #1: has-one sub-factory composition ---
 
 type Account struct {
