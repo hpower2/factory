@@ -78,6 +78,26 @@ func (f *Factory[T]) Use(names ...string) Builder[T] {
 //	users.Build(factory.Set(func(u *User) { u.Name = "Ada" }))
 func Set[T any](fn func(*T)) Builder[T] { return fn }
 
+// Assoc returns a Builder that builds a value from a sub-factory and assigns it
+// onto the parent via set. This is the has-one / sub-factory composition
+// primitive: a parent attribute is produced by another Factory. The optional
+// builders are applied to the child build, so each association can be
+// customized per parent.
+//
+//	postFactory.Build(
+//	    factory.Assoc(userFactory, func(p *Post, u User) { p.Author = u }),
+//	)
+//
+// Assoc is reflection-free and fully type-safe: Child and Parent are distinct
+// type parameters, and set wires the built child into the parent however the
+// caller's struct shape requires (by value, pointer, ID, appended slice, ...).
+func Assoc[Parent any, Child any](child *Factory[Child], set func(*Parent, Child), builders ...Builder[Child]) Builder[Parent] {
+	return func(p *Parent) {
+		c := child.Build(builders...)
+		set(p, c)
+	}
+}
+
 // Sequence yields a monotonically increasing counter, safe for concurrent use.
 // Use it to give each built instance a unique value.
 //

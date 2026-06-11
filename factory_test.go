@@ -95,3 +95,23 @@ func TestSequenceReset(t *testing.T) {
 		t.Fatalf("after reset got %d, want 1", got)
 	}
 }
+
+// --- Issue #1: has-one sub-factory composition ---
+
+type Account struct {
+	ID    int64
+	Owner User
+}
+
+func TestAssocHasOne(t *testing.T) {
+	users := newUsers()
+	accounts := New(func() Account { return Account{} })
+	a := accounts.Build(
+		Assoc(users, func(acc *Account, u User) { acc.Owner = u },
+			users.Use("admin"),
+			func(u *User) { u.Name = "Root" }),
+	)
+	if a.Owner.Name != "Root" || a.Owner.Role != "admin" {
+		t.Fatalf("sub-factory not composed: %+v", a)
+	}
+}
